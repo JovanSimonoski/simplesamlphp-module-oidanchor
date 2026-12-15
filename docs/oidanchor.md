@@ -248,6 +248,8 @@ and `error_description`.
   A mark's status (`active`, `expired`, `revoked`) is answered by
   `/trust_mark_status` from the issued-marks registry. A supplied
   `trust_mark` must match an issued mark exactly, otherwise the answer is
-  `invalid`; the response only ever carries the stored mark.
+  `invalid`; the response only ever carries the stored mark. A
+  `delegation_jwt` set on an issuance spec must authorise this TA for that
+  type and verify against the JWKS of the type's registered owner.
 
 See [architecture.md](architecture.md) for how the code is organised.

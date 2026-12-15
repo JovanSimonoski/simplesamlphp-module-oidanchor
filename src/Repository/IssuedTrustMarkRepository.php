@@ -129,6 +129,24 @@ class IssuedTrustMarkRepository
 
 
     /**
+     * The issued row holding exactly this JWT, if any. Since the registry only stores marks
+     * this TA signed, a match proves issuance without verifying the token.
+     */
+    public function findByJwt(string $jwt): ?IssuedTrustMark
+    {
+        $stmt = $this->pdo->prepare(
+            'SELECT * FROM ' . self::TABLE . ' WHERE jwt = ? ORDER BY id DESC LIMIT 1',
+        );
+        $stmt->execute([$jwt]);
+
+        /** @var array<string,mixed>|false $row */
+        $row = $stmt->fetch(PDO::FETCH_ASSOC);
+
+        return $row === false ? null : IssuedTrustMark::fromRow($row);
+    }
+
+
+    /**
      * Most recent active row for a (type, sub) pair.
      */
     public function findActive(string $trustMarkType, string $sub): ?IssuedTrustMark

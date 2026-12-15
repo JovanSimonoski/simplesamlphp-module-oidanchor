@@ -67,7 +67,6 @@ class TrustMarkStatus
             $keys = new FederationKeyService($moduleConfig, $pdo);
 
             $service = new TrustMarkStatusService(
-                $keys,
                 new IssuedTrustMarkRepository($pdo),
                 new TrustMarkSubjectRepository($pdo),
             );

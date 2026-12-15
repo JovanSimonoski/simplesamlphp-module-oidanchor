@@ -135,13 +135,88 @@ final class TrustMarkStatusServiceTest extends TestCase
 
     public function testUnparseableJwtIsInvalid(): void
     {
-        $this->assertSame('invalid', $this->service()->getStatus(null, null, 'not-a-jwt')['status']);
+        $result = $this->service()->getStatus(null, null, 'not-a-jwt');
+
+        $this->assertSame('invalid', $result['status']);
+        $this->assertNull($result['trust_mark']);
+    }
+
+
+    public function testForgedUnsignedJwtForAnIssuedMarkIsInvalidAndNotEchoed(): void
+    {
+        $this->issue();
+        $forged = $this->unsignedToken($this->payload());
+
+        $result = $this->service()->getStatus(null, null, $forged);
+
+        $this->assertSame('invalid', $result['status']);
+        $this->assertFalse($result['active']);
+        $this->assertNull($result['trust_mark']);
+    }
+
+
+    public function testJwtSignedByThisTaButNotRecordedIsInvalid(): void
+    {
+        $this->issue();
+        $unrecorded = $this->keys->signTrustMark($this->payload() + ['ref' => 'https://other.example.org']);
+
+        $result = $this->service()->getStatus(null, null, $unrecorded);
+
+        $this->assertSame('invalid', $result['status']);
+        $this->assertNull($result['trust_mark']);
+    }
+
+
+    public function testSuppliedExpiredJwtReportsExpired(): void
+    {
+        $jwt = $this->issue(exp: time() - 10);
+
+        $result = $this->service()->getStatus(null, null, $jwt);
+
+        $this->assertSame('expired', $result['status']);
+        $this->assertSame($jwt, $result['trust_mark']);
+    }
+
+
+    public function testSuppliedJwtReportsItsOwnRowNotTheLatest(): void
+    {
+        $old = $this->issue();
+        $row = $this->issued->findLatest(self::TYPE, self::SUB);
+        $this->assertNotNull($row);
+        $this->issued->revoke((int) $row->id, 'superseded');
+        $new = $this->issue(exp: time() + 7200);
+
+        $this->assertSame('revoked', $this->service()->getStatus(null, null, $old)['status']);
+        $this->assertSame('active', $this->service()->getStatus(null, null, $new)['status']);
+    }
+
+
+    public function testSuppliedJwtOverridesConflictingLookupKeys(): void
+    {
+        $jwt = $this->issue();
+
+        $result = $this->service()->getStatus(self::TYPE . '/other', 'https://x.example.org', $jwt);
+
+        $this->assertSame('active', $result['status']);
+        $this->assertSame(self::TYPE, $result['trust_mark_type']);
+        $this->assertSame(self::SUB, $result['sub']);
+    }
+
+
+    /**
+     * @param array<string,mixed> $payload
+     */
+    private function unsignedToken(array $payload): string
+    {
+        $encode = static fn(string $s): string => rtrim(strtr(base64_encode($s), '+/', '-_'), '=');
+
+        return $encode('{"alg":"none","typ":"trust-mark+jwt"}') . '.' . $encode((string) json_encode($payload)) . '.';
     }
 
 
     private function service(): TrustMarkStatusService
     {
-        return new TrustMarkStatusService($this->keys, $this->issued, new TrustMarkSubjectRepository($this->pdo));
+        return new TrustMarkStatusService($this->issued, new TrustMarkSubjectRepository($this->pdo));
     }
 
 

@@ -4,18 +4,18 @@ declare(strict_types=1);
 
 namespace SimpleSAML\Module\oidanchor\Service;
 
+use SimpleSAML\Module\oidanchor\Entity\IssuedTrustMark;
 use SimpleSAML\Module\oidanchor\Repository\IssuedTrustMarkRepository;
 use SimpleSAML\Module\oidanchor\Repository\TrustMarkSubjectRepository;
 use SimpleSAML\OpenID\Codebooks\TrustMarkStatusEnum;
-use SimpleSAML\OpenID\Federation;
-use Throwable;
 
 /**
  * Answers Trust Mark status queries against the TA's issued-marks registry.
  *
  * The persisted registry is authoritative for the status decision. When the caller supplies
- * the full Trust Mark JWT, the library is used to parse it and recover the lookup keys
- * (trust_mark_type, sub) and confirm this TA is the issuer.
+ * the full Trust Mark JWT, it must match an issued row exactly: the registry only holds marks
+ * this TA signed, so an exact match proves issuance without trusting anything in the token.
+ * The response only ever carries the stored JWT, never the caller's input.
  *
  * Since the issuance-spec model landed, a subject row may also withdraw eligibility: a mark
  * whose subject is no longer `active` reports as revoked even if its issued row still says
@@ -23,11 +23,7 @@ use Throwable;
  */
 class TrustMarkStatusService
 {
-    private ?Federation $federation = null;
-
-
     public function __construct(
-        private readonly FederationKeyService $keys,
         private readonly IssuedTrustMarkRepository $issuedRepository,
         private readonly ?TrustMarkSubjectRepository $subjectRepository = null,
     ) {
@@ -37,9 +33,9 @@ class TrustMarkStatusService
     /**
      * Resolve the status of a Trust Mark.
      *
-     * Provide either (trust_mark_type + sub) or the full jwt. When jwt is supplied its claims
-     * take precedence over any conflicting trust_mark_type/sub arguments (the JWT is authoritative
-     * for what is being asked about).
+     * Provide either (trust_mark_type + sub) or the full jwt. When jwt is supplied it identifies
+     * the exact issued mark, and its registry row takes precedence over any trust_mark_type/sub
+     * arguments.
      *
      * @return array{
      *     status: string,
@@ -56,34 +52,19 @@ class TrustMarkStatusService
      */
     public function getStatus(?string $trustMarkType, ?string $sub, ?string $jwt = null): array
     {
-        $providedJwt = null;
-
         if ($jwt !== null && $jwt !== '') {
-            $claims = $this->extractMarkClaims($jwt);
+            $row = $this->issuedRepository->findByJwt($jwt);
 
-            if ($claims === null) {
+            if ($row === null) {
                 return $this->result(
                     TrustMarkStatusEnum::Invalid,
                     $trustMarkType,
                     $sub,
-                    trustMark: $jwt,
-                    message: 'Could not parse the supplied Trust Mark.',
-                );
-            }
-
-            if ($claims['iss'] !== $this->keys->entityId()) {
-                return $this->result(
-                    TrustMarkStatusEnum::Invalid,
-                    $claims['trust_mark_type'],
-                    $claims['sub'],
-                    trustMark: $jwt,
                     message: 'Trust Mark was not issued by this Trust Anchor.',
                 );
             }
 
-            $trustMarkType = $claims['trust_mark_type'];
-            $sub           = $claims['sub'];
-            $providedJwt   = $jwt;
+            return $this->statusOf($row);
         }
 
         if ($trustMarkType === null || $trustMarkType === '' || $sub === null || $sub === '') {
@@ -91,7 +72,6 @@ class TrustMarkStatusService
                 TrustMarkStatusEnum::Invalid,
                 $trustMarkType,
                 $sub,
-                trustMark: $providedJwt,
                 message: 'trust_mark_type and sub are required.',
             );
         }
@@ -103,112 +83,68 @@ class TrustMarkStatusService
                 TrustMarkStatusEnum::Invalid,
                 $trustMarkType,
                 $sub,
-                trustMark: $providedJwt,
                 message: 'No such Trust Mark has been issued by this Trust Anchor.',
             );
         }
 
+        return $this->statusOf($row);
+    }
+
+
+    /**
+     * @return array{
+     *     status: string, active: bool, trust_mark_type: ?string, sub: ?string,
+     *     iat: ?int, exp: ?int, revoked_at: ?int, reason: ?string, trust_mark: ?string, message: ?string
+     * }
+     */
+    private function statusOf(IssuedTrustMark $row): array
+    {
         if ($row->status === 'revoked') {
             return $this->result(
                 TrustMarkStatusEnum::Revoked,
-                $trustMarkType,
-                $sub,
+                $row->trustMarkType,
+                $row->sub,
                 iat: $row->iat,
                 exp: $row->exp,
                 revokedAt: $row->revokedAt,
                 reason: $row->revocationReason,
-                trustMark: $providedJwt ?? $row->jwt,
+                trustMark: $row->jwt,
             );
         }
 
         if ($row->exp !== null && $row->exp <= time()) {
             return $this->result(
                 TrustMarkStatusEnum::Expired,
-                $trustMarkType,
-                $sub,
+                $row->trustMarkType,
+                $row->sub,
                 iat: $row->iat,
                 exp: $row->exp,
-                trustMark: $providedJwt ?? $row->jwt,
+                trustMark: $row->jwt,
             );
         }
 
         // The issuance-spec subject withdraws eligibility independently of the issued row.
-        $subject = $this->subjectRepository?->findByTypeAndEntity($trustMarkType, $sub);
+        $subject = $this->subjectRepository?->findByTypeAndEntity($row->trustMarkType, $row->sub);
         if ($subject !== null && $subject['status'] !== 'active') {
             return $this->result(
                 TrustMarkStatusEnum::Revoked,
-                $trustMarkType,
-                $sub,
+                $row->trustMarkType,
+                $row->sub,
                 iat: $row->iat,
                 exp: $row->exp,
                 reason: sprintf('subject status is "%s"', (string) $subject['status']),
-                trustMark: $providedJwt ?? $row->jwt,
+                trustMark: $row->jwt,
             );
         }
 
         return $this->result(
             TrustMarkStatusEnum::Active,
-            $trustMarkType,
-            $sub,
+            $row->trustMarkType,
+            $row->sub,
             iat: $row->iat,
             exp: $row->exp,
-            trustMark: $providedJwt ?? $row->jwt,
+            trustMark: $row->jwt,
         );
-    }
-
-
-    /**
-     * @return array{iss: string, sub: string, trust_mark_type: string}|null
-     */
-    private function extractMarkClaims(string $jwt): ?array
-    {
-        // Strict library parse first — validates structure and timestamps.
-        try {
-            $mark = $this->federation()->trustMarkFactory()->fromToken($jwt);
-
-            return [
-                'iss'             => $mark->getIssuer(),
-                'sub'             => $mark->getSubject(),
-                'trust_mark_type' => $mark->getTrustMarkType(),
-            ];
-        } catch (Throwable) {
-            // Strict parsing rejects legitimately expired marks. Fall back to a lenient,
-            // signature-agnostic read of the payload purely to recover the lookup keys; the
-            // persisted registry remains authoritative for the actual status decision below.
-            return $this->lenientPayloadLookup($jwt);
-        }
-    }
-
-
-    /**
-     * @return array{iss: string, sub: string, trust_mark_type: string}|null
-     */
-    private function lenientPayloadLookup(string $jwt): ?array
-    {
-        $parts = explode('.', $jwt);
-        if (count($parts) < 2) {
-            return null;
-        }
-
-        $decoded = base64_decode(strtr($parts[1], '-_', '+/'), true);
-        if ($decoded === false) {
-            return null;
-        }
-
-        $payload = json_decode($decoded, true);
-        if (!is_array($payload)) {
-            return null;
-        }
-
-        $iss  = $payload['iss'] ?? null;
-        $sub  = $payload['sub'] ?? null;
-        $type = $payload['trust_mark_type'] ?? ($payload['id'] ?? null);
-
-        if (!is_string($iss) || !is_string($sub) || !is_string($type)) {
-            return null;
-        }
-
-        return ['iss' => $iss, 'sub' => $sub, 'trust_mark_type' => $type];
     }
 
 
@@ -241,13 +177,5 @@ class TrustMarkStatusService
             'trust_mark'      => $trustMark,
             'message'         => $message,
         ];
-    }
-
-
-    private function federation(): Federation
-    {
-        return $this->federation ??= new Federation(
-            $this->keys->verificationAlgorithms(),
-        );
     }
 }

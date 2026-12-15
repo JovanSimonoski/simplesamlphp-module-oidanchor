@@ -6,7 +6,7 @@ namespace SimpleSAML\Module\oidanchor\Repository;
 
 use InvalidArgumentException;
 use PDO;
-use PDOException;
+use SimpleSAML\Module\oidanchor\Database\Schema;
 use SimpleSAML\Module\oidanchor\Entity\Subordinate;
 
 /**
@@ -40,28 +40,20 @@ class SubordinateRepository
             )',
         );
 
-        $migrations = [
-            'ALTER TABLE ' . self::TABLE . ' ADD COLUMN jwks TEXT',
-            'ALTER TABLE ' . self::TABLE . ' ADD COLUMN metadata_policy TEXT',
-            'ALTER TABLE ' . self::TABLE . ' ADD COLUMN extra_claims TEXT',
-            "ALTER TABLE " . self::TABLE . " ADD COLUMN status TEXT NOT NULL DEFAULT 'active'",
-            'ALTER TABLE ' . self::TABLE . ' ADD COLUMN updated_at INTEGER',
+        Schema::addMissingColumns($this->pdo, self::TABLE, [
+            'jwks'                => 'TEXT',
+            'metadata_policy'     => 'TEXT',
+            'extra_claims'        => 'TEXT',
+            'status'              => "TEXT NOT NULL DEFAULT 'active'",
+            'updated_at'          => 'INTEGER',
             // Inert: trust marks never belong in a subordinate statement (see SubordinateStatementService).
-            'ALTER TABLE ' . self::TABLE . ' ADD COLUMN include_trust_marks INTEGER NOT NULL DEFAULT 0',
-            'ALTER TABLE ' . self::TABLE . ' ADD COLUMN description TEXT',
-            'ALTER TABLE ' . self::TABLE . ' ADD COLUMN metadata TEXT',
-            'ALTER TABLE ' . self::TABLE . ' ADD COLUMN constraints TEXT',
+            'include_trust_marks' => 'INTEGER NOT NULL DEFAULT 0',
+            'description'         => 'TEXT',
+            'metadata'            => 'TEXT',
+            'constraints'         => 'TEXT',
             // JSON list of every registered entity type; entity_type keeps the first one.
-            'ALTER TABLE ' . self::TABLE . ' ADD COLUMN entity_types TEXT',
-        ];
-
-        foreach ($migrations as $sql) {
-            try {
-                $this->pdo->exec($sql);
-            } catch (PDOException) {
-                // Column already exists — safe to ignore.
-            }
-        }
+            'entity_types'        => 'TEXT',
+        ]);
 
         $this->migrateToSurrogateId();
 
@@ -73,47 +65,47 @@ class SubordinateRepository
     /**
      * One-shot migration: rebuild the table with an autoincrement `id` primary key, preserving
      * every row (registration order becomes id order). Detected by the absence of the `id`
-     * column, so it is idempotent.
+     * column, so it is idempotent. Runs in a transaction, so an interruption leaves the original
+     * table in place.
      */
     private function migrateToSurrogateId(): void
     {
-        $columns = $this->pdo->query('PRAGMA table_info(' . self::TABLE . ')')->fetchAll(PDO::FETCH_ASSOC);
-        foreach ($columns as $column) {
-            if (($column['name'] ?? null) === 'id') {
-                return;
-            }
+        if (in_array('id', Schema::columns($this->pdo, self::TABLE), true)) {
+            return;
         }
 
-        $this->pdo->exec(
-            'CREATE TABLE ' . self::TABLE . "_new (
-                id                  INTEGER PRIMARY KEY AUTOINCREMENT,
-                entity_id           TEXT    NOT NULL UNIQUE,
-                entity_type         TEXT,
-                entity_types        TEXT,
-                jwks                TEXT,
-                metadata            TEXT,
-                metadata_policy     TEXT,
-                constraints         TEXT,
-                extra_claims        TEXT,
-                status              TEXT    NOT NULL DEFAULT 'active',
-                registered_at       INTEGER NOT NULL,
-                updated_at          INTEGER,
-                include_trust_marks INTEGER NOT NULL DEFAULT 0,
-                description         TEXT
-            )",
-        );
+        Schema::atomically($this->pdo, function (): void {
+            $this->pdo->exec(
+                'CREATE TABLE ' . self::TABLE . "_new (
+                    id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+                    entity_id           TEXT    NOT NULL UNIQUE,
+                    entity_type         TEXT,
+                    entity_types        TEXT,
+                    jwks                TEXT,
+                    metadata            TEXT,
+                    metadata_policy     TEXT,
+                    constraints         TEXT,
+                    extra_claims        TEXT,
+                    status              TEXT    NOT NULL DEFAULT 'active',
+                    registered_at       INTEGER NOT NULL,
+                    updated_at          INTEGER,
+                    include_trust_marks INTEGER NOT NULL DEFAULT 0,
+                    description         TEXT
+                )",
+            );
 
-        $this->pdo->exec(
-            'INSERT INTO ' . self::TABLE . '_new
-                (entity_id, entity_type, entity_types, jwks, metadata, metadata_policy, constraints, extra_claims,
-                 status, registered_at, updated_at, include_trust_marks, description)
-             SELECT entity_id, entity_type, entity_types, jwks, metadata, metadata_policy, constraints, extra_claims,
-                    status, registered_at, updated_at, include_trust_marks, description
-             FROM ' . self::TABLE . ' ORDER BY registered_at ASC',
-        );
+            $this->pdo->exec(
+                'INSERT INTO ' . self::TABLE . '_new
+                    (entity_id, entity_type, entity_types, jwks, metadata, metadata_policy, constraints,
+                     extra_claims, status, registered_at, updated_at, include_trust_marks, description)
+                 SELECT entity_id, entity_type, entity_types, jwks, metadata, metadata_policy, constraints,
+                        extra_claims, status, registered_at, updated_at, include_trust_marks, description
+                 FROM ' . self::TABLE . ' ORDER BY registered_at ASC',
+            );
 
-        $this->pdo->exec('DROP TABLE ' . self::TABLE);
-        $this->pdo->exec('ALTER TABLE ' . self::TABLE . '_new RENAME TO ' . self::TABLE);
+            $this->pdo->exec('DROP TABLE ' . self::TABLE);
+            $this->pdo->exec('ALTER TABLE ' . self::TABLE . '_new RENAME TO ' . self::TABLE);
+        });
     }
 
 

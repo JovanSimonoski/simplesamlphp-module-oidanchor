@@ -64,3 +64,6 @@ encoded and decoded only here.
 `Database\PdoFactory` opens the connection, once per request, so every
 repository and service in a request shares it and a transaction can span
 them. `Database\Upsert` provides insert-or-update in standard SQL.
+`Database\Schema` adds a column only after checking it is missing, so a
+failing migration is reported instead of mistaken for "already exists", and
+runs table rebuilds in a transaction.

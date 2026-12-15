@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace SimpleSAML\Module\oidanchor\Repository;
 
 use PDO;
+use SimpleSAML\Module\oidanchor\Database\Schema;
 use SimpleSAML\Module\oidanchor\Entity\TrustMarkType;
 
 /**
@@ -48,41 +49,43 @@ class TrustMarkTypeRepository
 
     /**
      * One-shot migration: rebuild the table with an autoincrement `id` primary key, preserving
-     * every row. Detected by the absence of the `id` column, so it is idempotent.
+     * every row. Detected by the absence of the `id` column, so it is idempotent. Runs in a
+     * transaction, so an interruption leaves the original table in place.
      */
     private function migrateToSurrogateId(): void
     {
-        $columns = $this->pdo->query('PRAGMA table_info(' . self::TABLE . ')')->fetchAll(PDO::FETCH_ASSOC);
-        foreach ($columns as $column) {
-            if (($column['name'] ?? null) === 'id') {
-                return;
-            }
+        if (in_array('id', Schema::columns($this->pdo, self::TABLE), true)) {
+            return;
         }
 
-        $this->pdo->exec(
-            'CREATE TABLE ' . self::TABLE . '_new (
-                id               INTEGER PRIMARY KEY AUTOINCREMENT,
-                trust_mark_type  TEXT    NOT NULL UNIQUE,
-                name             TEXT    NOT NULL,
-                description      TEXT,
-                logo_uri         TEXT,
-                ref_uri          TEXT,
-                default_lifetime INTEGER,
-                extra_claims     TEXT,
-                created_at       INTEGER NOT NULL,
-                updated_at       INTEGER
-            )',
-        );
+        Schema::atomically($this->pdo, function (): void {
+            $this->pdo->exec(
+                'CREATE TABLE ' . self::TABLE . '_new (
+                    id               INTEGER PRIMARY KEY AUTOINCREMENT,
+                    trust_mark_type  TEXT    NOT NULL UNIQUE,
+                    name             TEXT    NOT NULL,
+                    description      TEXT,
+                    logo_uri         TEXT,
+                    ref_uri          TEXT,
+                    default_lifetime INTEGER,
+                    extra_claims     TEXT,
+                    created_at       INTEGER NOT NULL,
+                    updated_at       INTEGER
+                )',
+            );
 
-        $this->pdo->exec(
-            'INSERT INTO ' . self::TABLE . '_new
-                (trust_mark_type, name, description, logo_uri, ref_uri, default_lifetime, extra_claims, created_at, updated_at)
-             SELECT trust_mark_type, name, description, logo_uri, ref_uri, default_lifetime, extra_claims, created_at, updated_at
-             FROM ' . self::TABLE . ' ORDER BY created_at ASC',
-        );
+            $this->pdo->exec(
+                'INSERT INTO ' . self::TABLE . '_new
+                    (trust_mark_type, name, description, logo_uri, ref_uri, default_lifetime, extra_claims,
+                     created_at, updated_at)
+                 SELECT trust_mark_type, name, description, logo_uri, ref_uri, default_lifetime, extra_claims,
+                        created_at, updated_at
+                 FROM ' . self::TABLE . ' ORDER BY created_at ASC',
+            );
 
-        $this->pdo->exec('DROP TABLE ' . self::TABLE);
-        $this->pdo->exec('ALTER TABLE ' . self::TABLE . '_new RENAME TO ' . self::TABLE);
+            $this->pdo->exec('DROP TABLE ' . self::TABLE);
+            $this->pdo->exec('ALTER TABLE ' . self::TABLE . '_new RENAME TO ' . self::TABLE);
+        });
     }
 
 

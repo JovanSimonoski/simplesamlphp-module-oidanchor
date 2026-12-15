@@ -16,15 +16,24 @@
     },
     "require": {
         "php": "^8.3",
+        "ext-ctype": "*",
         "ext-date": "*",
+        "ext-filter": "*",
         "ext-hash": "*",
         "ext-mbstring": "*",
         "ext-openssl": "*",
         "ext-pdo": "*",
 
+        "guzzlehttp/guzzle": "^7.8",
+        "psr/simple-cache": "^3.0",
         "simplesamlphp/assert": "^2.0",
         "simplesamlphp/simplesamlphp": "^2.5@dev",
-        "simplesamlphp/openid": "^0.1.43"
+        "simplesamlphp/openid": "^0.1.43",
+        "symfony/http-foundation": "^7.4",
+        "web-token/jwt-library": "^3.4 || ^4.0.2"
+    },
+    "suggest": {
+        "ext-curl": "Pins outbound federation fetches to the address that passed the SSRF check"
     },
     "require-dev": {
         "simplesamlphp/simplesamlphp-test-framework": "^1.11"

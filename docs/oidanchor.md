@@ -100,7 +100,9 @@ each one. The most important:
 - `entity_configuration_lifetime`, `subordinate_statement_lifetime`,
   `trust_mark_status_response_lifetime`: lifetimes in seconds.
 - `authority_hints`: superiors, when this Trust Anchor is itself a
-  subordinate.
+  subordinate (see [Running as an Intermediate](#running-as-an-intermediate)).
+- `trust_anchors`: external Trust Anchors, with their JWKS, that `/resolve`
+  also resolves to.
 - `resolve`: resolver depth, outbound HTTP timeouts and TLS verification.
 - `collection`: page size of the entity collection.
 - `cron_tag`: cron tag for key rotation, Trust Mark refresh and the entity
@@ -145,6 +147,11 @@ The subordinate listing supports the `entity_type`, `trust_marked` and
 `trust_mark_type` filters; `intermediate` is rejected with
 `unsupported_parameter`. The Trust Mark endpoint (8.5) and Trust Mark listing
 endpoint (8.6) are not implemented; see the README.
+
+`/resolve` accepts as `trust_anchor` this entity's own ID or one of the
+configured `trust_anchors`; any other answers `invalid_trust_anchor`. The
+anchor's Entity Configuration must verify against its known keys (this
+entity's own, or the configured JWKS), not just the keys it publishes.
 
 `/resolve` fetches remote statements on behalf of anonymous callers, so it is
 hardened (all in the `resolve` configuration block):
@@ -196,6 +203,25 @@ body:
 
 Only direct subordinates are collected: entities below an intermediate are
 not listed.
+
+## Running as an Intermediate
+
+The module can also be an Intermediate Entity in another federation, while it
+stays the Trust Anchor of its own subordinates:
+
+1. Add the superiors to `authority_hints`, or through the admin API
+   (`entity-configuration/authority-hints`). The Entity Configuration then
+   publishes them.
+2. Have each superior register this entity as its subordinate, with the JWKS
+   from this Entity Configuration. The subordinates need no change: their
+   chains to the superior's Trust Anchor run through this entity.
+3. To resolve chains in that federation, add its Trust Anchor to
+   `trust_anchors` with the anchor's federation JWKS, obtained out of band.
+
+The superiors' statements carry this entity's keys, so rotate keys with an
+`overlap` long enough for every superior to publish the new key. Trust Marks
+the superior federation issues to this entity are published through the
+`entity-configuration` Trust Marks API, like any other mark it holds.
 
 ## Admin UI
 

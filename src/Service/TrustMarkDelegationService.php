@@ -7,6 +7,8 @@ namespace SimpleSAML\Module\oidanchor\Service;
 use InvalidArgumentException;
 use PDO;
 use SimpleSAML\Configuration;
+use SimpleSAML\Module\oidanchor\Repository\TrustMarkOwnerRepository;
+use SimpleSAML\Module\oidanchor\Repository\TrustMarkTypeRepository;
 use SimpleSAML\OpenID\Codebooks\ClaimsEnum;
 use SimpleSAML\OpenID\Federation;
 use Throwable;
@@ -72,10 +74,13 @@ class TrustMarkDelegationService
 
 
     /**
-     * Parse a supplied delegation JWT and check it authorises $issuer for $trustMarkType.
+     * Parse a supplied delegation JWT, check it authorises $issuer for $trustMarkType, and verify
+     * it is signed by the type's registered owner. Relying parties verify the delegation against
+     * the owner JWKS published in `trust_mark_owners`, so that is the key set checked here.
      *
      * @return array{iss: string, sub: string, trust_mark_type: string}
-     * @throws \InvalidArgumentException When the JWT cannot be parsed or does not match.
+     * @throws \InvalidArgumentException When the JWT cannot be parsed, does not match, or is not
+     *     signed by the registered owner.
      */
     public function validate(string $delegationJwt, string $trustMarkType, string $issuer): array
     {
@@ -107,7 +112,54 @@ class TrustMarkDelegationService
             ));
         }
 
+        $owner = $this->ownerOf($trustMarkType);
+        if ($owner === null) {
+            throw new InvalidArgumentException(sprintf(
+                'Trust mark type "%s" has no registered owner; register the owner with its JWKS first.',
+                $trustMarkType,
+            ));
+        }
+
+        if ($claims['iss'] !== $owner['entity_id']) {
+            throw new InvalidArgumentException(sprintf(
+                'Delegation JWT is issued by "%s", not by the type owner "%s".',
+                $claims['iss'],
+                $owner['entity_id'],
+            ));
+        }
+
+        try {
+            $delegation->verifyWithKeySet($owner['jwks']);
+        } catch (Throwable $e) {
+            throw new InvalidArgumentException(
+                'Delegation JWT signature does not verify against the owner\'s JWKS.',
+                0,
+                $e,
+            );
+        }
+
         return $claims;
+    }
+
+
+    /**
+     * The registered owner of a type, or null when the type or its owner is unknown.
+     *
+     * @return array{entity_id: string, jwks: array<mixed>}|null
+     */
+    private function ownerOf(string $trustMarkType): ?array
+    {
+        $type = (new TrustMarkTypeRepository($this->pdo))->findById($trustMarkType);
+        if ($type === null || $type->id === null) {
+            return null;
+        }
+
+        $owner = (new TrustMarkOwnerRepository($this->pdo))->findOwnerOfType($type->id);
+        if ($owner === null || !is_string($owner['entity_id'] ?? null) || !is_array($owner['jwks'] ?? null)) {
+            return null;
+        }
+
+        return ['entity_id' => $owner['entity_id'], 'jwks' => $owner['jwks']];
     }
 
 

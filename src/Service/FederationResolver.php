@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace SimpleSAML\Module\oidanchor\Service;
 
+use Closure;
 use PDO;
 use SimpleSAML\Configuration;
 use SimpleSAML\Module\oidanchor\Exception\ResolveException;
@@ -18,21 +19,26 @@ use SimpleSAML\OpenID\Federation\TrustChain;
 use Throwable;
 
 /**
- * Resolves a trust chain from a subject entity up to this Trust Anchor and produces the
- * policy-applied metadata, the verified chain, and validated Trust Marks.
+ * Resolves a trust chain from a subject entity up to this Trust Anchor, or, when this entity is
+ * an Intermediate, up to one of the external Trust Anchors configured in `trust_anchors`, and
+ * produces the policy-applied metadata, the verified chain, and validated Trust Marks.
  *
  * The heavy lifting (discovery via authority_hints, HTTP fetching of entity configurations and
  * subordinate statements, signature verification, cycle/depth limits, metadata policy merge +
  * application) is delegated to simplesamlphp/openid's TrustChainResolver / TrustChain. This
- * service adds: the local-anchor shortcut, an anchor-key cross-check against the TA's own keys,
- * and persistence-aware Trust Mark validation via {@see TrustMarkStatusService} (step 8).
+ * service adds: the accepted-anchor check, verification of the anchor against the keys known for
+ * it out of band, and persistence-aware Trust Mark validation via {@see TrustMarkStatusService}.
  */
 class FederationResolver
 {
+    /**
+     * @param \Closure|null $httpHandler The underlying HTTP handler for outbound fetches (tests).
+     */
     public function __construct(
         private readonly Configuration $moduleConfig,
         private readonly FederationKeyService $keys,
         private readonly TrustMarkStatusService $trustMarkStatus,
+        private readonly ?Closure $httpHandler = null,
     ) {
     }
 
@@ -57,11 +63,12 @@ class FederationResolver
      */
     public function resolve(string $sub, string $trustAnchor, ?string $entityType = null): ResolveResult
     {
-        // 1. This endpoint only resolves chains to itself.
-        if ($trustAnchor !== $this->keys->entityId()) {
+        // 1. Chains resolve to this entity itself, or to an external Trust Anchor configured with
+        //    its keys (the federations this entity is an Intermediate in).
+        $anchorJwks = $this->trustAnchorJwks($trustAnchor);
+        if ($anchorJwks === null) {
             throw ResolveException::invalidTrustAnchor(sprintf(
-                "This Trust Anchor only resolves chains to itself ('%s'), not to '%s'.",
-                $this->keys->entityId(),
+                "This entity does not resolve trust chains to '%s'.",
                 $trustAnchor,
             ));
         }
@@ -107,8 +114,16 @@ class FederationResolver
             ));
         }
 
-        // 4. The resolved anchor must present this TA's own federation key (don't trust a spoofed anchor).
-        $this->assertLocalAnchorKeys($chain);
+        // 4. The resolved anchor must have signed its entity configuration with the keys known for
+        //    it out of band, not merely with the keys it publishes (don't trust a spoofed anchor).
+        try {
+            $chain->getResolvedTrustAnchor()->verifyWithKeySet($anchorJwks);
+        } catch (Throwable $e) {
+            throw ResolveException::invalidTrustChain(sprintf(
+                "The resolved trust anchor '%s' is not signed with its known federation keys.",
+                $trustAnchor,
+            ), $e);
+        }
 
         // 5. Metadata — already policy-merged + applied by the library.
         $metadata = $this->resolveMetadata($chain, $entityType);
@@ -172,6 +187,7 @@ class FederationResolver
         $client = FederationHttpClient::create(
             $this->moduleConfig,
             'oidanchor-resolve/1.0 (+' . $this->keys->entityId() . ')',
+            $this->httpHandler,
         );
 
         return new Federation(
@@ -184,28 +200,21 @@ class FederationResolver
 
 
     /**
-     * @throws \SimpleSAML\Module\oidanchor\Exception\ResolveException
+     * The keys an accepted Trust Anchor must sign its entity configuration with: this entity's own
+     * keys, or the JWKS configured in `trust_anchors` for an external one. null when the anchor
+     * is not accepted (or is configured without keys).
+     *
+     * @return array<mixed>|null
      */
-    private function assertLocalAnchorKeys(TrustChain $chain): void
+    private function trustAnchorJwks(string $trustAnchor): ?array
     {
-        try {
-            $anchorJwks = $chain->getResolvedTrustAnchor()->getJwks()->getValue();
-        } catch (Throwable $e) {
-            throw ResolveException::invalidTrustChain('Could not read trust anchor keys: ' . $e->getMessage(), $e);
+        if ($trustAnchor === $this->keys->entityId()) {
+            return $this->keys->publicJwks();
         }
 
-        $kids = [];
-        foreach ($anchorJwks['keys'] as $key) {
-            if (isset($key['kid']) && is_string($key['kid'])) {
-                $kids[] = $key['kid'];
-            }
-        }
+        $jwks = $this->moduleConfig->getOptionalArray('trust_anchors', [])[$trustAnchor] ?? null;
 
-        if (!in_array($this->keys->kid(), $kids, true)) {
-            throw ResolveException::invalidTrustChain(
-                "The resolved trust anchor does not present this Trust Anchor's federation signing key.",
-            );
-        }
+        return is_array($jwks) && is_array($jwks['keys'] ?? null) && $jwks['keys'] !== [] ? $jwks : null;
     }
 
 

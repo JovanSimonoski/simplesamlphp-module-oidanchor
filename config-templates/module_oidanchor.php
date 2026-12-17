@@ -71,11 +71,20 @@ return [
     'entity_configuration_lifetime' => 86400,
 
     /*
-     * List of Entity Identifiers of Immediate Superiors (for intermediate entities / leaf TAs).
-     * Leave empty for a root Trust Anchor that has no superiors.
+     * List of Entity Identifiers of Immediate Superiors, which makes this entity an Intermediate
+     * in their federations. Leave empty for a root Trust Anchor that has no superiors.
      * Example: ['https://federation.example.org']
      */
     'authority_hints' => [],
+
+    /*
+     * External Trust Anchors the /resolve endpoint also resolves trust chains to (besides this
+     * entity itself): usually the Trust Anchors of the federations this entity is an Intermediate
+     * in. Each maps the anchor's Entity Identifier to its federation JWKS, obtained out of band;
+     * the anchor's Entity Configuration must be signed with one of these keys.
+     * Example: ['https://federation.example.org' => ['keys' => [[ 'kty' => 'RSA', 'kid' => '...', ... ]]]]
+     */
+    'trust_anchors' => [],
 
     /*
      * Override the federation_fetch_endpoint URL advertised in the Entity Configuration JWT.

@@ -30,6 +30,9 @@ Enable it, and the `cron` module that runs its periodic maintenance, in
 Copy `config-templates/module_oidanchor.php` to `config/module_oidanchor.php`
 and adjust it (see [Configuration](#configuration)).
 
+For a local, development-only setup, see the Docker Compose stack in
+[docker/README.md](../docker/README.md).
+
 ### Signing key
 
 The Trust Anchor signs every federation object with one federation key. On

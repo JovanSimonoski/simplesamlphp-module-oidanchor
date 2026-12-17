@@ -9,3 +9,9 @@ docs/*
 !docs/architecture.md
 memory/
 federation_admin_openapi.yaml
+
+# Docker dev stack: local secrets and generated keys stay out of the repository.
+docker/.env
+docker/ssp/*.key
+docker/nginx-certs/default.*
+docker/nginx-certs/expiration

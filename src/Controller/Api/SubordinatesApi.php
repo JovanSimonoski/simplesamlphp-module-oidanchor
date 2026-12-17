@@ -350,16 +350,18 @@ class SubordinatesApi extends ApiController
             static fn(array $key): bool => ($key['kid'] ?? null) !== $kid,
         ));
 
-        if (count($remaining) !== count($jwks['keys'])) {
-            $jwks['keys'] = $remaining;
-            $this->subordinateService()->update(
-                $sub->entityId,
-                ['jwks' => $jwks],
-                'jwk_removed',
-                sprintf('key removed: %s', $kid),
-            );
-            Logger::info(sprintf('oidanchor: API subordinate jwk removed: %s (%s)', $sub->entityId, $kid));
+        if (count($remaining) === count($jwks['keys'])) {
+            return $this->notFound(sprintf('Key "%s" not found.', $kid));
         }
+
+        $jwks['keys'] = $remaining;
+        $this->subordinateService()->update(
+            $sub->entityId,
+            ['jwks' => $jwks],
+            'jwk_removed',
+            sprintf('key removed: %s', $kid),
+        );
+        Logger::info(sprintf('oidanchor: API subordinate jwk removed: %s (%s)', $sub->entityId, $kid));
 
         return $this->json($jwks);
     }

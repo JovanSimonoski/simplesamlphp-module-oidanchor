@@ -1,4 +1,5 @@
 {
   "symbol-whitelist": [
+    "CURLOPT_RESOLVE"
   ]
 }

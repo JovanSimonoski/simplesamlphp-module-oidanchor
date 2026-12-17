@@ -44,7 +44,6 @@ class FederationResolver
     public static function forModule(Configuration $moduleConfig, FederationKeyService $keys, PDO $pdo): self
     {
         $trustMarkStatus = new TrustMarkStatusService(
-            $keys,
             new IssuedTrustMarkRepository($pdo),
             new TrustMarkSubjectRepository($pdo),
         );

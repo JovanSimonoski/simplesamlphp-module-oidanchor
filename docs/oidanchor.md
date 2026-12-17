@@ -246,6 +246,8 @@ and `error_description`.
 - **Trust Marks** are issued from an issuance spec per Trust Mark type; the
   type catalog in the admin UI keeps the spec's descriptive fields in sync.
   A mark's status (`active`, `expired`, `revoked`) is answered by
-  `/trust_mark_status` from the issued-marks registry.
+  `/trust_mark_status` from the issued-marks registry. A supplied
+  `trust_mark` must match an issued mark exactly, otherwise the answer is
+  `invalid`; the response only ever carries the stored mark.
 
 See [architecture.md](architecture.md) for how the code is organised.

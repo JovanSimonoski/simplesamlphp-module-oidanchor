@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace SimpleSAML\Module\oidanchor\Repository;
 
 use PDO;
-use PDOException;
 use SimpleSAML\Module\oidanchor\Entity\IssuedTrustMark;
 
 /**
@@ -42,14 +41,10 @@ class IssuedTrustMarkRepository
             )',
         );
 
-        try {
-            $this->pdo->exec(
-                'CREATE INDEX IF NOT EXISTS idx_tm_issued_lookup
-                    ON ' . self::TABLE . ' (trust_mark_type, sub, status)',
-            );
-        } catch (PDOException) {
-            // Index already exists — safe to ignore.
-        }
+        $this->pdo->exec(
+            'CREATE INDEX IF NOT EXISTS idx_tm_issued_lookup
+                ON ' . self::TABLE . ' (trust_mark_type, sub, status)',
+        );
     }
 
 
